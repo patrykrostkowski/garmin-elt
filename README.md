@@ -1,6 +1,6 @@
 # Garmin ELT Pipeline
 
-A metadata-driven ELT pipeline for extracting, loading, and transforming Garmin Connect data into a dimensional model on SQL Server, with an optional serving layer that publishes curated CSV snapshots to Google Drive for downstream AI health and training analysis (e.g., Google Gemini combined with custom skill and .md training log files, located at Drive).
+A metadata-driven ELT pipeline for extracting, loading, and transforming Garmin Connect data into a dimensional model on SQL Server, with an optional serving layer that publishes curated CSV snapshots to Google Drive for downstream AI health and training analysis (e.g., Google Gemini combined with custom skill and `.md` training log files located on Drive).
 
 ## Data Flow & Architecture
 The project follows a Metadata-Driven ELT approach, separating Extraction/Load, Transformation, and Serving responsibilities:
@@ -17,21 +17,21 @@ Three rolling views in the `dbo` schema feed the CSV snapshots consumed by exter
 | SQL View | Exported File | Scope & Key Metrics |
 | :--- | :--- | :--- |
 | `dbo.v_Export_DailyHealth_90d` | `daily_health_90d.csv` | 90-day daily recovery & load: sleep stages/score, RHR & 30d baseline, HRV (overnight/7d/28d/status), stress, Body Battery, weight, steps, 42d CTL, 7d ATL, TSB, load & kcal ACWR, custom readiness score, WHO rolling 7d intensity. |
-| `dbo.v_Export_Activities_90d` | `activities_90d.csv` | 90-day workout log joined with `[acc].[SportCategoryMap]`: category, macro group, foot impact, duration, distance, ascent, HR, cadence, training load, aerobic/anaerobic TE, self-eval feel/effort, activity description, HR zone method & time in zones. |
-| `dbo.v_Export_WeeklySummary_16w` | `weekly_summary_16w.csv` | 16-week ISO macro trends: session counts by discipline and high foot-impact exposure, cycling/hiking volume, weekly training load, WHO goal completion, recovery averages, and week-end ACWR. |
+| `dbo.v_Export_Activities_90d` | `activities_90d.csv` | 90-day workout log joined with `[acc].[SportCategoryMap]`: category, macro group, foot impact, duration, distance, ascent, HR, cadence, training load, aerobic/anaerobic TE, self-eval feel/effort, activity description, HR zone method & time in zones, cardiac drift & aerobic decoupling. |
+| `dbo.v_Export_WeeklySummary_16w` | `weekly_summary_16w.csv` | 16-week ISO macro trends: session counts by discipline and high foot-impact exposure, cycling/hiking volume, weekly training load, WHO goal completion, sleep stages, steps, calories, recovery averages, and week-end CTL/ATL/TSB/ACWR & RHR/HRV baselines. |
 
 *Note:* Non-workout entries (`transition`, `training/breathing`, and sessions under 60 seconds) are excluded from the export views, and rolling averages use an extended lookback buffer (134–160 days) prior to final filtering to prevent cold-start bias.
 
 ## Project Structure
 ```text
-├── database_setup/   # DDL scripts, table definitions, lookup seeds (e.g. SportCategoryMap)
+├── database/         # SDK-style SQL Database Project (.sqlproj, per-schema DDL, PostDeployment.sql, publish profile)
 ├── export/           # Google Drive CSV export module (credentials, token, output ignored by Git)
 ├── extract/          # Python extraction module (loads data from SQLite to SQL Server)
 ├── logs/             # Pipeline execution logs (ignored by Git)
 ├── orchestration/    # Batch scripts (.bat) orchestrating the 3-step ELT + Export process
-├── transform/        # T-SQL scripts containing set-based transformations and analytical views
+├── scripts/          # Ad-hoc diagnostic and utility scripts (e.g., getsqliteschema.py)
 ├── .env.example      # Template for environment variables (DB connections, paths, Drive config)
-├── .gitignore        # Excludes secrets (.env, credentials.json, token.json), logs, and local outputs
+├── .gitignore        # Excludes secrets (.env, credentials.json, token.json), logs, build artifacts (bin/obj/*.dacpac)
 ├── requirements.txt  # Python virtual environment dependencies
 └── README.md         # Project documentation
 ```
@@ -39,19 +39,39 @@ Three rolling views in the `dbo` schema feed the CSV snapshots consumed by exter
 ## Prerequisites
 * Python 3.10+
 * SQL Server (Developer/Express) with ODBC Driver 17+
+* [.NET 8+ SDK](https://dotnet.microsoft.com/download) and `SqlPackage` CLI (`dotnet tool install -g microsoft.sqlpackage`) for building and deploying the SQL Database Project
 * [GarminDB](https://github.com/tcgoetz/GarminDB) configured and synced locally
 * *(Optional, for Step 3)* A Google Cloud project with **Google Drive API** enabled and an OAuth 2.0 **Desktop app** client credential
 
 ## Setup Instructions
 
-### 1. Core ELT Setup
+### 1. Core ELT & Database Setup
 1. Clone this repository.
-2. Create a virtual environment (`.venv`) and install dependencies:
+2. Create a virtual environment (`.venv`) and install Python dependencies:
    ```cmd
    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
 3. Copy `.env.example` to `.env` and configure your SQL Server connection details and local GarminDB paths.
-4. Run `deploy_db.bat` to build the SQL Server schemas, tables, metadata seeds (`[acc].[SrcTableConfig]`, `[acc].[SportCategoryMap]`, `[acc].[AnalyticsWeights]`), stored procedures, and views.
+4. Build the SDK-style SQL Database Project (`Microsoft.Build.Sql`) to validate schema consistency and produce the `.dacpac` artifact:
+   ```cmd
+   dotnet build database/mygarmin.sqlproj
+   ```
+5. *(Recommended)* Generate a deployment preview script before applying changes to an existing database:
+   ```cmd
+   sqlpackage /Action:Script ^
+     /SourceFile:"database/bin/Debug/mygarmin.dacpac" ^
+     /Profile:"database/mygarmin.publish.xml" ^
+     /TargetConnectionString:"Server=localhost;Database=mygarmin;Integrated Security=True;TrustServerCertificate=True;" ^
+     /OutputPath:"database/bin/Debug/deploy_preview.sql"
+   ```
+6. Publish the schema and run `PostDeployment.sql` (which seeds `[acc].[SrcTableConfig]`, `[acc].[SportCategoryMap]`, `[acc].[AnalyticsWeights]`, and `[dim].[CalendarDate]`):
+   ```cmd
+   sqlpackage /Action:Publish ^
+     /SourceFile:"database/bin/Debug/mygarmin.dacpac" ^
+     /Profile:"database/mygarmin.publish.xml" ^
+     /TargetConnectionString:"Server=localhost;Database=mygarmin;Integrated Security=True;TrustServerCertificate=True;"
+   ```
+   *(Note: Ephemeral staging tables in `[stg]` are managed dynamically by `extract/garmin_dailyprocess.py` and are intentionally excluded from the `.sqlproj` model; `DropObjectsNotInSource=False` in the publish profile preserves them during deployments.)*
 
 ### 2. Google Drive Export Setup (Optional)
 1. In Google Cloud Console, enable **Google Drive API**, configure the OAuth consent screen (`External`), and create an **OAuth Client ID** of type **Desktop app**.
