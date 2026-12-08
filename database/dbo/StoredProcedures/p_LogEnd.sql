@@ -15,7 +15,7 @@ BEGIN
 		LoadEnd = GETDATE()
 		,Status = @Status
 		,ErrorMessage = @ErrorMessage
-		,CutOffDate = COALESCE(@CutOffDAte, CutOffDAte)
+		,CutOffDate = COALESCE(@CutOffDate, CutOffDate)
 	WHERE LogID = @LogID;
 
 END
