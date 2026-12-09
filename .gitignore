@@ -24,6 +24,16 @@ __pycache__/
 # project data
 *.slnx
 
+# SQL Database Project 
+**/bin/
+**/obj/
+*.dacpac
+*.dbmdl
+*.jfm
+*.user
+*.suo
+.vscode/
+
 export/output/
 export/credentials.json
 export/token.json
