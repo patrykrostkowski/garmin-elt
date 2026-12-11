@@ -36,6 +36,10 @@ EXPORT_SPECS = [
         "weekly_summary_16w.csv",
         "SELECT * FROM [dbo].[v_Export_WeeklySummary_16w] ORDER BY [week_start_date] DESC",
     ),
+    (
+        "activity_laps_90d.csv",
+        "SELECT * FROM [dbo].[v_Export_ActivityLaps_90d] ORDER BY activity_date DESC, activity_id DESC, lap ASC",
+    ),
 ]
 
 
